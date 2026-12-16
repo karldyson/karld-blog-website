@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom" version="2.0">
+    <channel>
+      <title>Karl&#x27;s Little World - bgp</title>
+      <link>https://karldyson.github.io/karld-blog-website/</link>
+      <description>...just stuff I thought I should write down and that might be useful to others...</description>
+      <generator>Zola</generator>
+      <language>en</language>
+      <atom:link href="https://karldyson.github.io/karld-blog-website/tags/bgp/rss.xml" rel="self" type="application/rss+xml"/>
+      <lastBuildDate>Sun, 22 Nov 2020 00:00:00 +0000</lastBuildDate>
+      <item>
+          <title>More Anycast DNS</title>
+          <pubDate>Sun, 22 Nov 2020 00:00:00 +0000</pubDate>
+          <author>Unknown</author>
+          <link>https://karldyson.github.io/karld-blog-website/posts/more-anycast-dns/</link>
+          <guid>https://karldyson.github.io/karld-blog-website/posts/more-anycast-dns/</guid>
+          <description xml:base="https://karldyson.github.io/karld-blog-website/posts/more-anycast-dns/">&lt;h3 id=&quot;aka-how-to-do-bgp-with-vultr-using-exabgp&quot;&gt;aka “how to do BGP with Vultr using ExaBGP”&lt;&#x2F;h3&gt;
+&lt;p&gt;Having &lt;a href=&quot;https:&#x2F;&#x2F;karldyson.github.io&#x2F;karld-blog-website&#x2F;posts&#x2F;anycasting-dns&#x2F;&quot;&gt;previously written about&lt;&#x2F;a&gt; locally anycasting services within my home network, I recently decided to run an experiment anycasting a prefix on the internet.&lt;&#x2F;p&gt;
+&lt;p&gt;I’ve used ExaBGP before, and so it was a no brainer to use it again.&lt;&#x2F;p&gt;
+&lt;p&gt;For anycasted services, it offers a couple of benefits;&lt;&#x2F;p&gt;
+&lt;ul&gt;
+&lt;li&gt;it’s small and lightweight&lt;&#x2F;li&gt;
+&lt;li&gt;it’s in many linux distros&lt;&#x2F;li&gt;
+&lt;li&gt;it can easily spawn a watchdog process that you can use to control your prefix advertisements&lt;&#x2F;li&gt;
+&lt;&#x2F;ul&gt;
+&lt;p&gt;I’ve been using Vultr for my authoritative DNS servers for a while, and so it was also a bit of a no brainer to use their services for this. I’m familiar with their UI, I already have an account, and even on the cheapest virtual machines, you can do BGP; you just need to send them a letter of authority (LOA) proving you own the address space you plan on advertising.&lt;&#x2F;p&gt;
+&lt;p&gt;I have my own IPv6 PI address space from RIPE, courtesy of a friendly sponsoring LIR, as well as my own ASN, so I was all set.&lt;&#x2F;p&gt;
+&lt;p&gt;The other nice thing about Vultr is that the BGP session is the same peer IP at the Vultr end regardless of which of their datacentres you choose to spin things up in which means your automation to configure things is easier.&lt;&#x2F;p&gt;
+&lt;p&gt;Vultr insist on a BGP session password, and the first problem I ran into turns out to be related to this, and so part of the reason for writing this is to help out anyone that also runs into this problem.&lt;&#x2F;p&gt;
+&lt;p&gt;I went down a bit of a rabbit hole thinking the problem was to do with multihop BGP (Vultr’s sessions are multihop) and wondered if I needed to be setting the TTL on the outbound packets. This turned out not to be the case, but I left the settings in place anyway.&lt;&#x2F;p&gt;
+&lt;p&gt;Either in a template or neighbor configuration, depending on the complexity of your needs, you’re looking for  &lt;code&gt;outgoing-ttl 2;&lt;&#x2F;code&gt; and &lt;code&gt;incoming-ttl 2;&lt;&#x2F;code&gt;&lt;&#x2F;p&gt;
+&lt;p&gt;I installed BIRD and used one of Vultr’s canned configs for the virtual machine in question, and this worked like a charm, so this steered me in the direction of the problem being in my configuration of ExaBGP.&lt;&#x2F;p&gt;
+&lt;p&gt;BIRD would have done the job, but I’d have had to write a new watchdog, and the one I have for ExaBGP is tried and tested, tweaked to my needs, and works well, so I was keen to get ExaBGP working. It’s a complete re-write from the one I talk about in the earlier blog post, so maybe I’ll write a post on that soon…&lt;&#x2F;p&gt;
+&lt;p&gt;By default, ExaBGP expects &lt;code&gt;md5-password&lt;&#x2F;code&gt; to be a &lt;mark&gt;base64 encoded string&lt;&#x2F;mark&gt;, and so if what you’ve specified is just the plain text string for the session, it won’t work. If you want to specify the plain text password in this parameter, you need to set &lt;code&gt;md5-base64&lt;&#x2F;code&gt; to &lt;code&gt;false&lt;&#x2F;code&gt;.&lt;&#x2F;p&gt;
+&lt;p&gt;I’m using ansible to automate configuration, and so the template for my &lt;code&gt;exabgp.conf&lt;&#x2F;code&gt; looks like this:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code&gt;process monitor {
+    run &#x2F;usr&#x2F;local&#x2F;bin&#x2F;exabgp-healthcheck anycast;
+    encoder text;
+}
+ 
+neighbor 2001:19f0:ffff::1 {
+    local-address {{ ansible_default_ipv6.address }};
+    router-id {{ router_id }};
+    local-as {{ as_number }};
+    peer-as 64515;
+    hold-time 10;
+    group-updates true;
+    md5-password {{ md5_password }};
+    md5-base64 false;
+    outgoing-ttl 2;
+    incoming-ttl 2;
+ 
+    capability {
+        graceful-restart 10;
+    }
+ 
+    family {
+        ipv6 unicast;
+    }
+ 
+    api service {
+        processes [ monitor ];
+    }
+}
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;I don’t have any IPv4 prefixes to advertise, so you’d need to add the relevant bits to the above if you do.&lt;&#x2F;p&gt;
+&lt;p&gt;I had upgraded ExaBGP to version 4 as part of a distro upgrade on my internal resolvers, and rather than update the watchdog script, I opted for reverting ExaBGP’s setting instead. So in &lt;code&gt;exabgp.env&lt;&#x2F;code&gt; I altered the &lt;code&gt;ack&lt;&#x2F;code&gt; setting to &lt;code&gt;false&lt;&#x2F;code&gt; in the &lt;code&gt;[exabgp.api]&lt;&#x2F;code&gt; section.&lt;&#x2F;p&gt;
+</description>
+      </item>
+      <item>
+          <title>Anycasting DNS</title>
+          <pubDate>Sun, 18 Jan 2015 00:00:00 +0000</pubDate>
+          <author>Unknown</author>
+          <link>https://karldyson.github.io/karld-blog-website/posts/anycasting-dns/</link>
+          <guid>https://karldyson.github.io/karld-blog-website/posts/anycasting-dns/</guid>
+          <description xml:base="https://karldyson.github.io/karld-blog-website/posts/anycasting-dns/">&lt;h1 id=&quot;introduction&quot;&gt;Introduction…&lt;&#x2F;h1&gt;
+&lt;p&gt;I wanted to have a tinker with anycasting, and DNS seemed a sensible place to start, and easy to test and muck about with. So, I spun up a couple of DNS resolvers, and decided what my anycasted IP addresses would be. They need to be outside of the subnets I’m using on the rest of my network, as I want to route traffic to them. I’ve put the underlying machine’s unicast addresses in this subnet too, but you wouldn’t have to, depending on your set up.&lt;&#x2F;p&gt;
+&lt;h1 id=&quot;servers&quot;&gt;Servers…&lt;&#x2F;h1&gt;
+&lt;p&gt;The nameservers are, essentially, identical to servers that’d deal with unicast traffic, except for the following changes. I’m using BIND, but it really doesn’t matter what you use.&lt;&#x2F;p&gt;
+&lt;p&gt;We need to bind up the anycast addresses so that the O&#x2F;S will deal with their traffic…&lt;&#x2F;p&gt;
+&lt;p&gt;In my case, my anycasted addresses will be &lt;code&gt;10.1.53.1&lt;&#x2F;code&gt; and &lt;code&gt;10.1.53.2&lt;&#x2F;code&gt;, and I’m using Debian, so my additions to &lt;code&gt;&#x2F;etc&#x2F;network&#x2F;interfaces&lt;&#x2F;code&gt; are:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code&gt;auto lo:1
+iface lo:1 inet static
+address 10.1.53.1
+netmask 255.255.255.255
+
+auto lo:2
+iface lo:2 inet static
+address 10.1.53.2
+netmask 255.255.255.255
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;We need to stop the machine responding to ARP for these. Actually, we tell it to stop responding to ARP requests unless the interface the ARP arrives on matches the ARP’d for IP, so because we’ve bound them up to the loopback, we don’t want the machine to respond via &lt;code&gt;eth0&lt;&#x2F;code&gt;, for example, so I added the following to &lt;code&gt;&#x2F;etc&#x2F;sysctl.conf&lt;&#x2F;code&gt;:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code&gt;net.ipv4.conf.eth0.arp_ignore = 1
+net.ipv4.conf.eth0.arp_announce = 2
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h1 id=&quot;bgp-load-balancing&quot;&gt;BGP &amp;amp; Load Balancing…&lt;&#x2F;h1&gt;
+&lt;p&gt;Now we need to advertise the anycast addresses to our router. In this case, we’ll use BGP to do this. To do that, we’ll use ExaBGP. Grab that and install it on the server, and then the config looks something like this. My router is &lt;code&gt;10.1.53.254&lt;&#x2F;code&gt;, and my two nameservers live in &lt;code&gt;10.1.53.0&#x2F;24&lt;&#x2F;code&gt;&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code&gt;neighbor 10.1.53.254 {
+  router-id 10.1.53.11;
+  local-address 10.1.53.11;
+  local-as 64601;
+  peer-as 64601;
+  hold-time 10;
+
+  process watch-nameserver {
+    run &#x2F;usr&#x2F;local&#x2F;bin&#x2F;nameserver_watchdog;
+  }
+
+  static {
+    route 10.1.53.1&#x2F;32 next-hop 10.1.53.11 watchdog anycastdns withdraw;
+    route 10.1.53.2&#x2F;32 next-hop 10.1.53.11 watchdog anycastdns withdraw;
+    route xxxx.xxxx.xxxx:53::1&#x2F;128 next-hop xxxx.xxxx.xxxx:53::11 watchdog anycastdns withdraw;
+    route xxxx.xxxx.xxxx:53::2&#x2F;128 next-hop xxxx.xxxx.xxxx:53::11 watchdog anycastdns withdraw;
+  }
+}
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;I withdraw the routes from the outset, so that the watchdog will announce them upon successful testing.&lt;&#x2F;p&gt;
+&lt;p&gt;The router’s BGP config looks like this (it’s JunOS):&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;Junos&quot;&gt;# show protocols bgp group dns-anycast
+local-address 10.1.53.254;
+hold-time 10;
+family inet {
+    unicast;
+}
+family inet6 {
+    unicast;
+}
+peer-as 64601;
+local-as 64601;
+multipath;
+neighbor 10.1.53.11;
+neighbor 10.1.53.12;
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;I’m going to equally load balance between the two servers, but you could set a localpref on each server, for example, and have server1 handle .1 primarily with server2 taking over in the event of failure, and vice versa.&lt;&#x2F;p&gt;
+&lt;p&gt;Don’t fall for JunOS’ misleading ‘per packet’ configuration item; this will, despite appearances, load balance per flow based on a hashing algorithm.&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;Junos&quot;&gt;# show routing-options forwarding-table
+export dns-anycast-loadbalance;
+
+# show policy-options policy-statement dns-anycast-loadbalance
+then {
+    load-balance per-packet;
+}
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h1 id=&quot;monitoring-and-health&quot;&gt;Monitoring and Health…&lt;&#x2F;h1&gt;
+&lt;p&gt;We’ve included a watchdog in the ExaBGP config. Without this, clearly if the nameserver fails entirely, then the BGP session will be torn down, and the traffic directed to the other host. However, if the nameserver daemon fails, then the BGP session will remain, and traffic will be disrupted. Therefore, there’s a watchdog that’ll check that the nameserver daemon is listening, and will perform a lookup against it, announcing the anycast address(es) while it’s up, and withdrawing them in the event of failure. The watchdog looks like this:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;perl&quot;&gt;#!&#x2F;usr&#x2F;bin&#x2F;perl
+
+use strict;
+
+my $debug = 0;
+
+unless($debug) {
+	$SIG{&amp;#39;INT&amp;#39;} = sub {};
+}
+select STDOUT;
+$| = 1;
+
+use IO::Socket;
+use Net::DNS;
+
+my $state = &amp;#39;init&amp;#39;;
+
+my $ip;
+my $domain;
+if(open(C,&amp;quot;&#x2F;etc&#x2F;nameserver_watchdog.conf&amp;quot;)) {
+	chomp(($ip, $domain) = split &#x2F;:&#x2F;, &amp;lt;C&amp;gt;);
+	close C;
+} else {
+	$ip = &amp;#39;127.0.0.1&amp;#39;;
+	$domain = &amp;#39;localdomain&amp;#39;;
+}
+print &amp;quot;checking $ip for $domain\n&amp;quot; if $debug;
+
+while(1) {
+	eval {
+		local $SIG{ALRM} = sub { die &amp;#39;Timed Out&amp;#39;; };
+		alarm 2;
+		print &amp;quot;attempting connect... state is [$state]\n&amp;quot; if $debug;
+		my $socket = IO::Socket::INET-&amp;gt;new(Proto=&amp;gt;&amp;#39;tcp&amp;#39;, PeerAddr=&amp;gt;$ip, PeerPort=&amp;gt;53, Timeout=&amp;gt;2);
+		if($socket &amp;amp;&amp;amp; $socket-&amp;gt;connected() &amp;amp;&amp;amp; do_lookup($ip, $domain)) {
+			print &amp;quot;announce watchdog anycastdns\n&amp;quot; if $state ne &amp;#39;up&amp;#39;;
+			$socket-&amp;gt;close();
+			alarm 0;
+			$state = &amp;#39;up&amp;#39;;
+			print &amp;quot;state set to up\n&amp;quot; if $debug;
+		} else {
+			print &amp;quot;withdraw watchdog anycastdns\n&amp;quot; if $state ne &amp;#39;down&amp;#39;;
+			$state = &amp;#39;down&amp;#39;;
+			print &amp;quot;state set to down\n&amp;quot; if $debug;
+		}
+	};
+	if($@) {
+		print &amp;quot;state is [$state]\n&amp;quot; if $debug;
+		print &amp;quot;withdraw watchdog anycastdns\n&amp;quot; if $state ne &amp;#39;down&amp;#39;;
+		$state = &amp;#39;down&amp;#39;;
+		print &amp;quot;state set to down in barf\n&amp;quot; if $debug;
+	}
+	alarm 0;
+	sleep 10;
+}
+
+sub do_lookup {
+	my $ip = shift;
+	my $domain = shift;
+	my $r = Net::DNS::Resolver-&amp;gt;new;
+	$r-&amp;gt;nameservers($ip);
+	$r-&amp;gt;tcp_timeout(5);
+	$r-&amp;gt;udp_timeout(5);
+	my $q = $r-&amp;gt;query($domain,&amp;#39;SOA&amp;#39;);
+	my $found = 0;
+	print &amp;quot;Answer: &amp;quot;.($q-&amp;gt;answer)[0]-&amp;gt;serial.&amp;quot;\n&amp;quot; if $debug;
+	$found++ if ($q-&amp;gt;answer)[0]-&amp;gt;serial =~ m&#x2F;^\d+$&#x2F;;
+	if($debug &amp;gt; 1) {
+		require Data::Dumper;
+		print Data::Dumper::Dumper($q).&amp;quot;\n\n&amp;quot;;
+	}
+	return 1 if $q &amp;amp;&amp;amp; $found;
+	print &amp;quot;Error:\n&amp;quot; if $debug;
+	print $r-&amp;gt;errorstring if $debug;
+	print &amp;quot;\n===\n&amp;quot; if $debug;
+	return 0;
+}
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;&lt;code&gt;&#x2F;etc&#x2F;nameserver_watchdog.conf&lt;&#x2F;code&gt; contains lines of the format &lt;code&gt;ip.ad.dr.ess:domain.com&lt;&#x2F;code&gt;.&lt;&#x2F;p&gt;
+&lt;p&gt;It’ll announce the address in the event that a tcp connection succeeds as well as a DNS lookup that you’d expect the server should answer or be permitted to recurse for you. If the DNS daemon stops responding the watchdog will withdraw the routes; if the server fails, the BGP session will fail, and the route will be withdrawn anyway.&lt;&#x2F;p&gt;
+</description>
+      </item>
+    </channel>
+</rss>

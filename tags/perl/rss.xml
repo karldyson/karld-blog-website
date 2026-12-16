@@ -1,0 +1,411 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom" version="2.0">
+    <channel>
+      <title>Karl&#x27;s Little World - perl</title>
+      <link>https://karldyson.github.io/karld-blog-website/</link>
+      <description>...just stuff I thought I should write down and that might be useful to others...</description>
+      <generator>Zola</generator>
+      <language>en</language>
+      <atom:link href="https://karldyson.github.io/karld-blog-website/tags/perl/rss.xml" rel="self" type="application/rss+xml"/>
+      <lastBuildDate>Mon, 23 Oct 2017 00:00:00 +0000</lastBuildDate>
+      <item>
+          <title>Live Electricity Usage</title>
+          <pubDate>Tue, 02 Oct 2012 00:00:00 +0000</pubDate>
+          <author>Unknown</author>
+          <link>https://karldyson.github.io/karld-blog-website/posts/live-electricity-usage/</link>
+          <guid>https://karldyson.github.io/karld-blog-website/posts/live-electricity-usage/</guid>
+          <description xml:base="https://karldyson.github.io/karld-blog-website/posts/live-electricity-usage/">&lt;figure&gt;
+&lt;img class=&quot;&quot;src=&quot;live-electricity-graph.png&quot;&#x2F;&gt;
+&lt;figcaption&gt;Live Electricity Usage Graph&lt;&#x2F;figcaption&gt;
+&lt;&#x2F;figure&gt;
+&lt;p&gt;So, following on from my &lt;a href=&quot;https:&#x2F;&#x2F;karldyson.github.io&#x2F;karld-blog-website&#x2F;posts&#x2F;current-cost&#x2F;&quot;&gt;recent post on updating my Currentcost code&lt;&#x2F;a&gt; I now have every update coming from the Currentcost unit popping directly into the database, every 6 seconds.&lt;&#x2F;p&gt;
+&lt;p&gt;I had become aware of the &lt;a rel=&quot;external&quot; href=&quot;http:&#x2F;&#x2F;highcharts.com&#x2F;&quot;&gt;Highcharts charts&lt;&#x2F;a&gt; javascript and when reading through their &lt;a rel=&quot;external&quot; href=&quot;http:&#x2F;&#x2F;www.highcharts.com&#x2F;documentation&#x2F;how-to-use#live-charts&quot;&gt;Live Charts Demo&lt;&#x2F;a&gt; decided that this was just waiting to be played with.&lt;&#x2F;p&gt;
+&lt;p&gt;I now have essentially the same graph that they have in that demo, and the page HTML is very similar. The difference is obviously to call my code instead, and also a change to refresh every 6 seconds:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;javascript&quot;&gt;function requestData() {
+    $.ajax({
+        url: &amp;#39;&#x2F;power&#x2F;latest.php&amp;#39;,
+        success: function(point) {
+            var series = chart.series[0],
+                shift = series.data.length &amp;gt; 60; &#x2F;&#x2F; shift if the series is longer than 20
+
+            &#x2F;&#x2F; add the point
+            chart.series[0].addPoint(eval(point), true, shift);
+
+            &#x2F;&#x2F; call it again after one second
+            setTimeout(requestData, 6000);
+        },
+        cache: false
+    });
+}
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;My AJAX call is also to some PHP, but mine looks up the latest data from the database with a simple SQL statement:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;sql&quot;&gt;select unix_timestamp(time) as time,data_value from data order by time desc limit 1
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;I quickly realised that this would slap the database, and more so if more than one person was viewing the page. That would be unnecessary, and so I installed &lt;code&gt;memcached&lt;&#x2F;code&gt; and the &lt;code&gt;php5&lt;&#x2F;code&gt; &lt;code&gt;memcached&lt;&#x2F;code&gt; module.&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;php&quot;&gt;&amp;lt;?php header(&amp;quot;Content-type: text&#x2F;json&amp;quot;); $m = new Memcached(); $m-&amp;gt;addServer(&amp;#39;127.0.0.1&amp;#39;, 11211);
+
+if(!($row = $m-&amp;gt;get(&amp;#39;leccy&amp;#39;))) {
+        &#x2F;&#x2F;echo &amp;quot;didn&amp;#39;t get from memcache\n&amp;quot;;
+        $row = get_from_db();
+        $m-&amp;gt;set(&amp;#39;leccy&amp;#39;, $row, 6);
+}
+else if(time() - $row[&amp;#39;time&amp;#39;] &amp;gt; 5) {
+        &#x2F;&#x2F;echo &amp;quot;got, but is old\n&amp;quot;;
+        $row = get_from_db();
+        $m-&amp;gt;set(&amp;#39;leccy&amp;#39;, $row, 6);
+}
+
+&#x2F;&#x2F; x is JS time which is unixtime x 1000
+$x = $row[&amp;#39;time&amp;#39;] * 1000;
+
+&#x2F;&#x2F; y is the value at that point
+$y = $row[&amp;#39;data_value&amp;#39;] * 1;
+
+$ret = array($x, $y);
+
+echo json_encode($ret);
+
+function get_from_db() {
+        mysql_connect(&amp;quot;db server&amp;quot;,&amp;quot;db user&amp;quot;,&amp;quot;db passwd&amp;quot;) or die(&amp;quot;cannot connect: &amp;quot;.mysql_error());
+        mysql_select_db(&amp;quot;db name&amp;quot;);
+        $sql = &amp;#39;select unix_timestamp(time) as time,data_value from data order by time desc limit 1&amp;#39;;
+        $sth = mysql_query($sql) or die(&amp;quot;no query: &amp;quot;.mysql_error());
+        $row = mysql_fetch_assoc($sth);
+        mysql_close();
+        return $row;
+}
+
+?&amp;gt;
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;Edit: Slight tweak to the code, as there was some obvious lazyness that I tidied up.&lt;&#x2F;p&gt;
+&lt;p&gt;Enjoy.&lt;&#x2F;p&gt;
+</description>
+      </item>
+      <item>
+          <title>CurrentCost Electricity Monitoring</title>
+          <pubDate>Sun, 16 Sep 2012 00:00:00 +0000</pubDate>
+          <author>Unknown</author>
+          <link>https://karldyson.github.io/karld-blog-website/posts/current-cost/</link>
+          <guid>https://karldyson.github.io/karld-blog-website/posts/current-cost/</guid>
+          <description xml:base="https://karldyson.github.io/karld-blog-website/posts/current-cost/">&lt;p&gt;For a while now, I’ve been using a Current Cost CC128 to monitor my electricity usage.&lt;&#x2F;p&gt;
+&lt;p&gt;I hacked together a munin plugin to monitor both the electricty usage, and as the unit is in my lounge and coughs up temperature, it also provides the temperature reading.&lt;&#x2F;p&gt;
+&lt;p&gt;For a number of reasons, the munin plugin doesn’t read the device directly. Only one device can open the serial port at a time, and there were a couple of things I wanted to do with the data, so didn’t want them fighting. I had a small piece of code grab the XML once a minute and dump it in a file instead.&lt;&#x2F;p&gt;
+&lt;p&gt;Talking to a friend recently, they quite rightly pointed out (reminding me) that this method takes an instantaneous value for both the temperature and the electricity usage.&lt;&#x2F;p&gt;
+&lt;p&gt;Whilst not a problem for the former as it won’t vary greatly within the 5 minute polling periods, the electricity usage clearly will. Think about boiling a kettle; if you were (un)? lucky enough to time the kettle just right, you could be between polls and not record the increased usage at all.&lt;&#x2F;p&gt;
+&lt;p&gt;So, I’ve modified the way in which I record the data and write the files for the various things including munin to use.&lt;&#x2F;p&gt;
+&lt;p&gt;As you’ll probably be aware, the CC128 outputs it’s data once every 6 seconds, so there’s clearly more data to make use of than just the single reading every 5 minutes.&lt;&#x2F;p&gt;
+&lt;p&gt;I have a small daemon written in perl that listens on the serial port and every time it gets a full string of XML, it records the data to a database. Rather than re-write the munin plugin at the moment, along with anything else that uses the data file, I have a small bit of perl that runs from cron each minute that populates the expected XML into the file using averages of the values collected in the preceding 5 minute period. You could, of course, make this 95th percentile or whatever tickles your fancy.&lt;&#x2F;p&gt;
+&lt;p&gt;So, the SQL table looks like this:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;sql&quot;&gt;mysql&amp;gt; describe data;
++------------+------------------+------+-----+-------------------+-----------------------------+
+| Field      | Type             | Null | Key | Default           | Extra                       |
++------------+------------------+------+-----+-------------------+-----------------------------+
+| id         | int(10) unsigned | NO   | PRI | NULL              | auto_increment              |
+| dsb        | int(10) unsigned | YES  |     | NULL              |                             |
+| time       | timestamp        | NO   |     | CURRENT_TIMESTAMP | on update CURRENT_TIMESTAMP |
+| tmpr       | decimal(6,4)     | YES  |     | NULL              |                             |
+| sensor     | int(10) unsigned | YES  |     | NULL              |                             |
+| unit_id    | int(10) unsigned | YES  |     | NULL              |                             |
+| type       | int(10) unsigned | YES  |     | NULL              |                             |
+| channel    | int(10) unsigned | YES  |     | NULL              |                             |
+| data_units | varchar(128)     | YES  |     | NULL              |                             |
+| data_value | int(10) unsigned | YES  |     | NULL              |                             |
++------------+------------------+------+-----+-------------------+-----------------------------+
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;sql&quot;&gt;create or replace view averages as
+select sensor,dsb,unit_id,type,channel,data_units,avg(tmpr) as tmpr,avg(data_value) as value,now() as now,
+from_unixtime(300 * floor(unix_timestamp()&#x2F;300)-300) as start,from_unixtime(300 * floor(unix_timestamp()&#x2F;300)) as end 
+from data 
+where time between from_unixtime(300 * floor(unix_timestamp()&#x2F;300)-300) and from_unixtime(300 * floor(unix_timestamp()&#x2F;300)) 
+group by unit_id,sensor,channel;
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;I should credit &lt;a rel=&quot;external&quot; href=&quot;http:&#x2F;&#x2F;larig.wordpress.com&#x2F;2012&#x2F;02&#x2F;08&#x2F;time-rounded-to-five-minutes-in-mysql&#x2F;&quot;&gt;http:&#x2F;&#x2F;larig.wordpress.com&#x2F;2012&#x2F;02&#x2F;08&#x2F;time-rounded-to-five-minutes-in-mysql&#x2F;&lt;&#x2F;a&gt; for the sql to round time to the current 5 minute window.&lt;&#x2F;p&gt;
+&lt;p&gt;The bit that writes the XML file looks like this:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;perl&quot;&gt;#!&#x2F;usr&#x2F;bin&#x2F;perl
+
+use strict;
+
+use DBI;
+
+my $dsn = &amp;quot;DBI:mysql:database=&amp;lt;removed&amp;gt;;host=&amp;lt;removed&amp;gt;;port=3306&amp;quot;;
+my $dbh = DBI-&amp;gt;connect($dsn, &amp;#39;&amp;lt;removed&amp;gt;&amp;#39;, &amp;#39;&amp;lt;removed&amp;gt;&amp;#39;);
+
+my $sql = &amp;#39;select * from averages&amp;#39;;
+
+my $sth = $dbh-&amp;gt;prepare($sql) || die &amp;quot;cannot prepare sql\n$sql\n$DBI::errstr\n&amp;quot;;
+
+$sth-&amp;gt;execute() || die &amp;quot;cannot execute sql\n$sql\n$DBI::errstr\n&amp;quot;;
+
+if($sth-&amp;gt;rows &amp;gt; 0) {
+	my $r;
+	print &amp;quot;&amp;lt;msg&amp;gt;\n&amp;quot;;
+	while(my $row = $sth-&amp;gt;fetchrow_hashref) {
+		print &amp;quot;  &amp;lt;ch$row-&amp;gt;{channel}&amp;gt;\n&amp;quot;;
+		print &amp;quot;    &amp;lt;$row-&amp;gt;{data_units}&amp;gt;$row-&amp;gt;{value}&amp;lt;&#x2F;$row-&amp;gt;{data_units}&amp;gt;\n&amp;quot;;
+		print &amp;quot;  &amp;lt;&#x2F;ch$row-&amp;gt;{channel}&amp;gt;\n&amp;quot;;
+		$r = $row;
+	}
+	print &amp;quot;  &amp;lt;sensor&amp;gt;$r-&amp;gt;{sensor}&amp;lt;&#x2F;sensor&amp;gt;\n&amp;quot;;
+	print &amp;quot;  &amp;lt;id&amp;gt;$r-&amp;gt;{unit_id}&amp;lt;&#x2F;id&amp;gt;\n&amp;quot;;
+	print &amp;quot;  &amp;lt;dsb&amp;gt;$r-&amp;gt;{dsb}&amp;lt;&#x2F;dsb&amp;gt;\n&amp;quot;;
+	print &amp;quot;  &amp;lt;tmpr&amp;gt;$r-&amp;gt;{tmpr}&amp;lt;&#x2F;tmpr&amp;gt;\n&amp;quot;;
+	print &amp;quot;  &amp;lt;type&amp;gt;$r-&amp;gt;{type}&amp;lt;&#x2F;type&amp;gt;\n&amp;quot;;
+	print &amp;quot;  &amp;lt;time&amp;gt;$r-&amp;gt;{now}&amp;lt;&#x2F;time&amp;gt;\n&amp;quot;;
+	print &amp;quot;&amp;lt;&#x2F;msg&amp;gt;\n&amp;quot;;
+} else {
+	die &amp;quot;no rows returned!\n&amp;quot;;
+}
+
+$sth-&amp;gt;finish;
+$dbh-&amp;gt;disconnect;
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;…and lastly, the bit that grabs the stuff and chucks it into the database looks like this (and also writes a backward compatible version of the XML file with the instantaneous values…:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;perl&quot;&gt;#!&#x2F;usr&#x2F;bin&#x2F;perl
+
+$|++;
+
+use strict;
+
+use File::Copy qw&#x2F;move&#x2F;;
+use Device::SerialPort qw&#x2F;:PARAM :STAT 0.07&#x2F;;
+use XML::Simple;
+use DBI;
+use Data::Dumper;
+
+my $debug = $ENV{DEBUG} || 0;
+
+use Proc::PID::File;
+if(Proc::PID::File-&amp;gt;running()) {
+	print &amp;quot;Already running\n&amp;quot; if $debug;
+	exit;
+}
+
+my $port = $ENV{port} || &amp;#39;&#x2F;dev&#x2F;ttyUSB0&amp;#39;;
+my $baud = $ENV{baud} || 57600;
+
+my $debug = $ENV{DEBUG} || 0;
+
+my $cc = Device::SerialPort-&amp;gt;new($port) || die &amp;quot;unable to open port: $!\n&amp;quot;;
+$cc-&amp;gt;baudrate($baud);
+$cc-&amp;gt;read_char_time(0);
+$cc-&amp;gt;read_const_time(1000);
+$cc-&amp;gt;write_settings;
+
+my $dsn = &amp;quot;DBI:mysql:database=&amp;lt;removed&amp;gt;;host=&amp;lt;removed&amp;gt;;port=3306&amp;quot;;
+my $dbh = DBI-&amp;gt;connect($dsn, &amp;#39;&amp;lt;removed&amp;gt;&amp;#39;, &amp;#39;&amp;lt;removed&amp;gt;&amp;#39;);
+my $sql = &amp;#39;insert into data (dsb,tmpr,sensor,unit_id,type,channel,data_units,data_value) values (?,?,?,?,?,?,?,?)&amp;#39;;
+my $sth = $dbh-&amp;gt;prepare($sql) || die &amp;quot;cannot prepare sql\n$sql\n$DBI::errstr\n&amp;quot;;
+
+while(1) {
+	my $timeout = 10;
+	my $chars = 0;
+	my $buffer;
+	LOOP: while($timeout &amp;gt; 0) {
+		my($count, $saw) = $cc-&amp;gt;read(255);
+		if($count &amp;gt; 0) {
+			$chars += $count;
+			$buffer .= $saw;
+			chomp $buffer;
+			print &amp;quot;added\n$saw\nnow have\n$buffer\n&amp;quot; if $debug;
+			if($buffer =~ m|&amp;lt;msg&amp;gt;.*?&amp;lt;&#x2F;msg&amp;gt;|) {
+				print &amp;quot;Buffer contains XML\n\n&amp;quot; if $debug;
+				do_xml($buffer);
+				last LOOP;
+			}
+			elsif($buffer =~ m|&amp;lt;&#x2F;msg&amp;gt;|) {
+				print &amp;quot;Caught the end of the XML\n&amp;quot; if $debug;
+				undef $buffer;
+			}
+		} else {
+			print &amp;quot;.&amp;quot; if $debug;
+			$timeout--;
+		}
+	
+		print &amp;quot;Waited $timeout and never saw what I was looking for\n&amp;quot; if $timeout == 0 &amp;amp;&amp;amp; $debug;
+	
+	}
+}
+
+sub do_xml {
+	my $xmls = shift;
+	if($xmls =~ &amp;quot;&amp;lt;hist&amp;gt;.*?&amp;lt;&#x2F;hist&amp;gt;&amp;quot;) {
+		return;
+	} else {
+		$XML::Simple::PREFERRED_PARSER = &amp;#39;XML::Parser&amp;#39;;
+		my $xml;
+		eval { $xml = XMLin($xmls); };
+		return undef if $@;
+		print Dumper($xml) if $debug;
+		for(keys %$xml) {
+			if(m&#x2F;^ch(\d+)$&#x2F;) {
+				my $channel = $1;
+				my $name = &amp;#39;ch&amp;#39;.$channel;
+				for(keys %{$xml-&amp;gt;{$name}}) {
+					my $unit = $_;
+					my $value = $xml-&amp;gt;{$name}-&amp;gt;{$unit};
+					printf(&amp;quot;dsb[%s] tmpr[%s] sensor[%s] id[%s] type[%s] ch[%s] units[%s] val[%s]\n&amp;quot;,$xml-&amp;gt;{dsb},$xml-&amp;gt;{tmpr},$xml-&amp;gt;{sensor},$xml-&amp;gt;{id},$xml-&amp;gt;{type},$channel,$unit,$value) if $debug;
+					$sth-&amp;gt;execute($xml-&amp;gt;{dsb},$xml-&amp;gt;{tmpr},$xml-&amp;gt;{sensor},$xml-&amp;gt;{id},$xml-&amp;gt;{type},$channel,$unit,$value) || die &amp;quot;cannot execute sql\n$sql\n$DBI::errstr\n&amp;quot;;
+				}
+			}
+		}
+		open(XML,&amp;#39;&amp;gt;&#x2F;tmp&#x2F;currentcost.snapshot.xml.tmp&amp;#39;) || die &amp;quot;cannot open file: $!\n&amp;quot;;
+		print XML $xmls || die &amp;quot;cannot write to file: $!\n&amp;quot;;
+		close XML || die &amp;quot;cannot close file: $!\n&amp;quot;;
+		move(&amp;#39;&#x2F;tmp&#x2F;currentcost.snapshot.xml.tmp&amp;#39;, &amp;#39;&#x2F;tmp&#x2F;currentcost.snapshot.xml&amp;#39;) || die &amp;quot;unable to move file: $!\n&amp;quot;;
+	}
+}
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;I restart that from cron periodically, incase it dies. If it’s already running, it simply exits silently. It’s a quick hacky way to make it restart in the event something horrible happens. I did at least put the XML parse in an &lt;code&gt;eval&lt;&#x2F;code&gt; in case it barfs :-)&lt;&#x2F;p&gt;
+&lt;p&gt;As usual, this blog post is as much for my personal notes of how I did it than anything else. Some of the code is awful, but it’s not life or death and so I’ve often been lazy with it. There’s no doubt this could be done prettier and less hacky if I had more time :-)&lt;&#x2F;p&gt;
+</description>
+      </item>
+      <item>
+          <title>Cost Effective Temperature Monitoring</title>
+          <pubDate>Mon, 20 Aug 2012 00:00:00 +0000</pubDate>
+          <author>Unknown</author>
+          <link>https://karldyson.github.io/karld-blog-website/posts/temperature-monitoring/</link>
+          <guid>https://karldyson.github.io/karld-blog-website/posts/temperature-monitoring/</guid>
+          <description xml:base="https://karldyson.github.io/karld-blog-website/posts/temperature-monitoring/">&lt;figure&gt;
+&lt;img class=&quot;&quot;src=&quot;temperature-graph.png&quot;&#x2F;&gt;
+&lt;figcaption&gt;Temperature Graph produced by Munin&lt;&#x2F;figcaption&gt;
+&lt;&#x2F;figure&gt;
+&lt;p&gt;I’d been thinking about some temperature monitoring at home for a while, particularly in the nursery, so I can see if it’s getting too hot or cold in there while I’m asleep.&lt;&#x2F;p&gt;
+&lt;p&gt;When my Raspberry Pi arrived, I decided to put it to work.&lt;&#x2F;p&gt;
+&lt;p&gt;After quite a bit of googling &amp;amp; reading, I found that the one wire file system stuff was easy to install, and had been done by others (See references below).&lt;&#x2F;p&gt;
+&lt;p&gt;Whilst it’s possible to go and buy the individual components, and I’m quite capable with a soldering iron, I have to admit to taking the lazy route and purchased some bits from &lt;a rel=&quot;external&quot; href=&quot;http:&#x2F;&#x2F;sheepwalkelectronics.co.uk&#x2F;&quot;&gt;Sheepwalk Electronics&lt;&#x2F;a&gt;&lt;&#x2F;p&gt;
+&lt;p&gt;I wanted to monitor temperature in the garage, outside, the loft, the front bedroom, and the small bedroom on the back of the house (currently, the nursery).&lt;&#x2F;p&gt;
+&lt;p&gt;I also monitor temperature in the lounge, but that comes from the Current Cost unit that I also monitor electricity usage with.&lt;&#x2F;p&gt;
+&lt;p&gt;So, I’d need a host adaptor, and a sensor for each of the places to be monitored.&lt;&#x2F;p&gt;
+&lt;p&gt;The Sheepwalk sensor modules are made up, or kit form, and include RJ45 sockets to ease putting together a network with standard cat5 cable. The sensors can either be parasitic and pull power from the bus, or can have power supplied. I’ve set mine up as parasitic, and it’s working OK so far.&lt;&#x2F;p&gt;
+&lt;p&gt;One wire is best suited to a linear network of devices strung together, but seems quite robust, and is working in a star arrangement.&lt;&#x2F;p&gt;
+&lt;p&gt;I purchased Sheepwalk’s SWE2+SWE0 pack which comes with an SWE2 (basically, a sensor plus 6 RJ45 sockets) and four SWE0 (a basic sensor on the end of 2m of cat5). I also purchased a USB host adaptor, and the RJ11 to RJ45 cable, although this would be simple to make up. Lastly, I picked up some RJ45 couplers, as they’re a good price and I’d be sure to need some!&lt;&#x2F;p&gt;
+&lt;p&gt;I installed &lt;a rel=&quot;external&quot; href=&quot;http:&#x2F;&#x2F;www.raspberrypi.org&#x2F;downloads&quot;&gt;Raspbian&lt;&#x2F;a&gt; (the official&#x2F;recommended linux distro for the Raspberry Pi) on the SD card and booted the Raspberry. I gave it a static IP on my network so I could probe it from the Munin instance later on without fear of the IP changing.&lt;&#x2F;p&gt;
+&lt;p&gt;After inserting the USB adaptor, I installed OWFS&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code&gt;kdyson@rpi1 ~ $ apt-get install owfs
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;There’s no init script for owfs itself, only for the supporting services, but &lt;a rel=&quot;external&quot; href=&quot;http:&#x2F;&#x2F;neilbaldwin.net&#x2F;blog&#x2F;weather&#x2F;raspberry-pi-data-logger&#x2F;&quot;&gt;Neil Baldwin’s page&lt;&#x2F;a&gt; that I’d been reading had one, which saved me the hassle of writing one.&lt;&#x2F;p&gt;
+&lt;p&gt;With that started, I plugged in the RJ11 to RJ45 lead, and plugged the SWE2 into the end.&lt;&#x2F;p&gt;
+&lt;p&gt;A fresh &lt;code&gt;ls -al &#x2F;mnt&#x2F;1wire&#x2F;&lt;&#x2F;code&gt; showed the new sensor, and&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code&gt;kdyson@rpi1 ~ $ cat &#x2F;mnt&#x2F;1wire&#x2F;28.873AC4030000&#x2F;temperature
+31.5625
+kdyson@rpi1 ~ $
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;I tested the rest of the sensors, before hooking them up where I wanted them. I was a little concerned that the cable length might be a problem to the furthest sensor - the sensor in the loft is about 25m of cable from the SWE2, and is strung off the SWE1 that provides the “Front Bedroom” sensor.&lt;&#x2F;p&gt;
+&lt;p&gt;Lastly, I hacked up a munin plugin. All I needed was the &lt;code&gt;munin-node&lt;&#x2F;code&gt; package (&lt;code&gt;apt-get install munin-node&lt;&#x2F;code&gt;) as my remote &lt;code&gt;munin&lt;&#x2F;code&gt; instance would be collecting the data and producing the graphs (it’s already doing things like the already mentioned temperature in the lounge, electricity usage, and more mundane things like the SNR &amp;amp; sync rate of my ADSL line from my router).&lt;&#x2F;p&gt;
+&lt;p&gt;So, in summary:&lt;&#x2F;p&gt;
+&lt;ul&gt;
+&lt;li&gt;Raspberry Pi + SD Card + Raspbian + OWFS + Munin-Node
+&lt;ul&gt;
+&lt;li&gt;USB Host Adaptor + RJ11 to RJ45 Lead
+&lt;ul&gt;
+&lt;li&gt;SWE2 (Garage)
+&lt;ul&gt;
+&lt;li&gt;SWE0 (Garage Outside)&lt;&#x2F;li&gt;
+&lt;li&gt;SWE1 (Front Bedroom)
+&lt;ul&gt;
+&lt;li&gt;SWE0 (Loft)&lt;&#x2F;li&gt;
+&lt;&#x2F;ul&gt;
+&lt;&#x2F;li&gt;
+&lt;li&gt;SWE0 (Small Bedroom)&lt;&#x2F;li&gt;
+&lt;&#x2F;ul&gt;
+&lt;&#x2F;li&gt;
+&lt;&#x2F;ul&gt;
+&lt;&#x2F;li&gt;
+&lt;&#x2F;ul&gt;
+&lt;&#x2F;li&gt;
+&lt;&#x2F;ul&gt;
+&lt;h1 id=&quot;code-snippets&quot;&gt;Code Snippets&lt;&#x2F;h1&gt;
+&lt;p&gt;First up is the munin plugin. I took a chunk of inspiration from &lt;a rel=&quot;external&quot; href=&quot;http:&#x2F;&#x2F;err.no&#x2F;personal&#x2F;blog&#x2F;2010&#x2F;Nov&#x2F;02&quot;&gt;http:&#x2F;&#x2F;err.no&#x2F;personal&#x2F;blog&#x2F;2010&#x2F;Nov&#x2F;02&lt;&#x2F;a&gt; but the perl OWNet module was playing up for me, and given it was 10pm, I took the lazy route and hacked it about to just look around the file system. You can tell how lazy I was, because you can see I used &lt;code&gt;glob()&lt;&#x2F;code&gt; instead of &lt;code&gt;opendir()&lt;&#x2F;code&gt; etc. I’m not proud of it, but it’s working.&lt;&#x2F;p&gt;
+&lt;p&gt;You’d need to drop this either directly in &lt;code&gt;&#x2F;etc&#x2F;munin&#x2F;plugins&lt;&#x2F;code&gt; or someplace else and symlink it to there. I did the latter.&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;perl&quot;&gt;#!&#x2F;usr&#x2F;bin&#x2F;perl
+
+#%# family=auto
+#%# capabilities=autoconf
+
+use strict;
+use warnings;
+use utf8;
+
+my $debug = 0;
+
+chdir &amp;quot;&#x2F;mnt&#x2F;1wire&#x2F;bus.0&amp;quot;;
+
+my @buses = grep { &#x2F;bus.&#x2F; } glob(&amp;quot;*&amp;quot;);
+
+print &amp;quot;got buses &amp;quot;.join(&amp;quot;, &amp;quot;, @buses).&amp;quot;\n&amp;quot; if $debug;
+
+my %sensors;
+my %sensor_names;
+for my $bus (@buses) {
+  for my $sensor (glob($bus.&amp;quot;&#x2F;*&amp;quot;)) {
+    print &amp;quot;got sensor $sensor\n&amp;quot; if $debug;
+    my $p = $sensor;
+    $sensor =~ s|^bus.\d+&#x2F;||;
+    my $sensor_name = $sensor;
+    $sensor_name =~ s|\.||;
+    next if $sensor =~ &#x2F;(interface|alarm|simultaneous)&#x2F;;
+    next unless $sensor =~ &#x2F;^28\.&#x2F;;
+    $sensors{$sensor} = $p;
+    $sensor_names{$sensor} = $sensor_name;
+  }
+}
+
+my %labels;
+if(open(A, &amp;#39;&#x2F;etc&#x2F;owfs-aliases&amp;#39;)) {
+  while(&amp;lt;a&amp;gt;) {
+    chomp;
+    print &amp;quot;got label $_\n&amp;quot; if $debug;
+    my($s,$l) = m&#x2F;^([\da-zA-Z\.]+)\s*=\s*(.+)$&#x2F;;
+    $labels{$s} = $l;
+  }
+  close A;
+}
+
+use Data::Dumper;
+print Dumper(\%sensors).&amp;quot;\n&amp;quot; if $debug;
+print Dumper(\%labels).&amp;quot;\n&amp;quot; if $debug;
+
+if (defined $ARGV[0]) {
+  if ($ARGV[0] eq &amp;#39;autoconf&amp;#39;) {
+    if (-d &amp;quot;&#x2F;mnt&#x2F;1wire&#x2F;bus.0&amp;quot;) {
+      print &amp;quot;yes\n&amp;quot;;
+      exit 0;
+    }
+    print &amp;quot;no\n&amp;quot;;
+    exit 1;
+  } elsif ($ARGV[0] eq &amp;#39;config&amp;#39;) {
+    print &amp;quot;graph_title Temperature\n&amp;quot;;
+    print &amp;quot;graph_args --base 1000\n&amp;quot;;
+    print &amp;quot;graph_vlabel Temp in °C\n&amp;quot;;
+    print &amp;quot;graph_category sensors\n&amp;quot;;
+    print &amp;quot;graph_info This graph shows the temperature in degrees Celsius of the sensors on the network.\n&amp;quot;;
+    print &amp;quot;$sensor_names{$_}.label $labels{$_}\n&amp;quot; foreach (keys %sensors);
+    exit 0;
+  }
+}
+
+for my $sensor (keys %sensors) {
+  print &amp;quot;sensor is $sensor\n&amp;quot; if $debug;
+  if ($0 =~ &#x2F;ow_([\w\.]+)&#x2F;) {
+    print &amp;quot;1 is $1\n&amp;quot; if $debug;
+    next unless ($1 eq $sensor || $1 eq $labels{$sensor});
+  }
+  my $file = &amp;quot;&#x2F;mnt&#x2F;1wire&#x2F;bus.0&#x2F;&amp;quot;.$sensors{$sensor}.&amp;quot;&#x2F;temperature&amp;quot;;
+  my $temp = `cat $file`;
+  chomp $temp;
+  printf &amp;quot;%s.value %.4f\n&amp;quot;, $sensor_names{$sensor}, $temp;
+}
+
+exit 0;
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;Next up, the aliases file &lt;code&gt;&#x2F;etc&#x2F;owfs-aliases&lt;&#x2F;code&gt; - again, it was late, owfs aliases didn’t appear to be working quite how I was expecting, and so I hacked the plugin to use this file:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code&gt;28.5086C4030000 = Front_Bedroom
+28.7D61C4030000 = Garage
+28.684EC4030000 = Garage_Outside
+28.873AC4030000 = Loft
+28.C786C4030000 = Small_Bedroom
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+</description>
+      </item>
+    </channel>
+</rss>

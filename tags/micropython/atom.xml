@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">
+    <title>Karl&#x27;s Little World - micropython</title>
+    <subtitle>...just stuff I thought I should write down and that might be useful to others...</subtitle>
+    <link rel="self" type="application/atom+xml" href="https://karldyson.github.io/karld-blog-website/tags/micropython/atom.xml"/>
+    <link rel="alternate" type="text/html" href="https://karldyson.github.io/karld-blog-website/"/>
+    <generator uri="https://www.getzola.org/">Zola</generator>
+    <updated>2025-12-16T00:00:00+00:00</updated>
+    <id>https://karldyson.github.io/karld-blog-website/tags/micropython/atom.xml</id>
+    <entry xml:lang="en">
+        <title>Temperature Monitoring - Part 3</title>
+        <published>2025-12-16T00:00:00+00:00</published>
+        <updated>2025-12-16T00:00:00+00:00</updated>
+        
+        <author>
+          <name>
+            
+              Unknown
+            
+          </name>
+        </author>
+        
+        <link rel="alternate" type="text/html" href="https://karldyson.github.io/karld-blog-website/posts/temperature-monitoring-part-3/"/>
+        <id>https://karldyson.github.io/karld-blog-website/posts/temperature-monitoring-part-3/</id>
+        
+        <content type="html" xml:base="https://karldyson.github.io/karld-blog-website/posts/temperature-monitoring-part-3/">&lt;h1 id=&quot;introduction&quot;&gt;Introduction&lt;&#x2F;h1&gt;
+&lt;p&gt;For the moment, I’m still sending updates into IOT Plotter, but I wanted to have more flexibility (and I wanted to tinker some more, honestly).&lt;&#x2F;p&gt;
+&lt;h1 id=&quot;pico-changes&quot;&gt;Pico Changes&lt;&#x2F;h1&gt;
+&lt;p&gt;So there have been a number of changes, additions, tidying and refactoring to the code running on the pico.&lt;&#x2F;p&gt;
+&lt;h2 id=&quot;multicast&quot;&gt;Multicast&lt;&#x2F;h2&gt;
+&lt;p&gt;Now, on each polling run, for each temperature sensor, the pico sends a UDP multicast packet onto the network containing a JSON string. The string contains the sensor name and the current temperature.&lt;&#x2F;p&gt;
+&lt;p&gt;One UDP packet for each sensor for each poll of the sensors.&lt;&#x2F;p&gt;
+&lt;p&gt;What this means is that anything else around the network that is interested in the various temperatures, can subscribe to the multicast group and do as it wishes with what it receives.&lt;&#x2F;p&gt;
+&lt;p&gt;This involves two bits of code, first a subroutine to send a multicast packet:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;python&quot;&gt;def multicast(message_dict):
+    # ...and encode it into JSON
+    message = json.dumps(message_dict)
+
+    # create the UDP socket
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    # ...and turn it into a multicast packet
+    if hasattr(socket, &amp;quot;IP_MULTICAST_TTL&amp;quot;):
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+
+    # send the packet to the network
+    sock.sendto(message, (config.MCAST_GROUP, config.UDP_PORT))
+    Logger.print(f&amp;quot;sent multicast to {config.MCAST_GROUP}:{config.UDP_PORT} :: {message}&amp;quot;)
+
+    # ...and close the socket
+    sock.close()
+    # end of multicast
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;…and then later, we build a dictionary to pass in and then pass it into that subroutine…&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;python&quot;&gt;    # create the UDP message dictionary
+    message_dict = {&amp;quot;type&amp;quot;: &amp;quot;temperature&amp;quot;, &amp;quot;name&amp;quot;: sensor_name, &amp;quot;sensor&amp;quot;: sensor, &amp;quot;temperature&amp;quot;: temperature, &amp;quot;offset&amp;quot;: sensor_offset}
+
+    # and multicast it
+    multicast(message_dict)
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h2 id=&quot;onboard-led&quot;&gt;Onboard LED&lt;&#x2F;h2&gt;
+&lt;p&gt;I had the onboard LED come on at the start of a polling cycle and go off at the end, just before the &lt;code&gt;sleep&lt;&#x2F;code&gt;. This gives at least a little bit of status without needing to hook up to the computer.&lt;&#x2F;p&gt;
+&lt;p&gt;First import the library and intitialise the pin…&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;python&quot;&gt;from machine import Pin
+led = Pin(&amp;quot;LED&amp;quot;, Pin.OUT)
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;p&gt;…and then in the main loop we can switch the LED on and off…&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;python&quot;&gt;while True:
+    led.on()
+
+    # other polling, etc
+
+    led.off()
+    sleep(config.SLEEP)
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h2 id=&quot;api-call-update&quot;&gt;API Call Update&lt;&#x2F;h2&gt;
+&lt;p&gt;I also updated the bit of code that makes the API call, and had it send a multicast packet with a status update in it so there’s also an ability to do some remote debug without the need to hook up Thonny being the first port of call.&lt;&#x2F;p&gt;
+&lt;p&gt;This builds the &lt;code&gt;message_dict&lt;&#x2F;code&gt; within &lt;code&gt;try&lt;&#x2F;code&gt; or &lt;code&gt;except&lt;&#x2F;code&gt; and then passes it to the &lt;code&gt;multicast&lt;&#x2F;code&gt; subroutine in &lt;code&gt;finally&lt;&#x2F;code&gt; to send it.&lt;&#x2F;p&gt;
+&lt;h1 id=&quot;prometheus-grafana&quot;&gt;Prometheus &amp;amp; Grafana&lt;&#x2F;h1&gt;
+&lt;p&gt;I already use Prometheus elsewhere for collecting metrics from various things, but in all cases I’m using existing exporters and predefined Grafana dashboards. This was an opportunity to have a go from scratch. Learn. Understand.&lt;&#x2F;p&gt;
+&lt;h2 id=&quot;prometheus-exporter&quot;&gt;Prometheus Exporter&lt;&#x2F;h2&gt;
+&lt;p&gt;I wrote a basic exporter using the Python &lt;code&gt;prometheus_client&lt;&#x2F;code&gt; library.&lt;&#x2F;p&gt;
+&lt;p&gt;On my Debian box&lt;sup class=&quot;footnote-reference&quot; id=&quot;fr-1-1&quot;&gt;&lt;a href=&quot;#fn-1&quot;&gt;1&lt;&#x2F;a&gt;&lt;&#x2F;sup&gt; this is as simple as:&lt;&#x2F;p&gt;
+&lt;p&gt;&lt;code&gt;sudo apt install python3-prometheus-client&lt;&#x2F;code&gt;&lt;&#x2F;p&gt;
+&lt;p&gt;The idea being that the exporter would:&lt;&#x2F;p&gt;
+&lt;ul&gt;
+&lt;li&gt;Run a HTTP server on a port so that Prometheus can scrape the metric(s)&lt;&#x2F;li&gt;
+&lt;li&gt;Subscribe to the multicast group and listen for the UDP packets&lt;&#x2F;li&gt;
+&lt;li&gt;Update the metric(s) with the current temperature&lt;&#x2F;li&gt;
+&lt;&#x2F;ul&gt;
+&lt;p&gt;The full code can be seen in the &lt;a rel=&quot;external&quot; href=&quot;https:&#x2F;&#x2F;github.com&#x2F;karldyson&#x2F;prometheus_temperature_exporter&quot;&gt;Github repository&lt;&#x2F;a&gt;.&lt;&#x2F;p&gt;
+&lt;p&gt;Whilst the code only processes the UDP packets containing packets containing temperature updates, it does log the status updates as well, and so the log file for the running service can be used to debug the current state of the IOT Plotter API calls too.&lt;&#x2F;p&gt;
+&lt;p&gt;It’d be fairly trivial to alter both the pico code and the Prometheus exporter to talk unicast one to the other, in the event that your network hampers multicast, for example. I may add this to the TODO list.&lt;&#x2F;p&gt;
+&lt;h3 id=&quot;initialise-the-socket&quot;&gt;Initialise the socket&lt;&#x2F;h3&gt;
+&lt;p&gt;First, we set up the socket and subscribe to the multicast group&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;python&quot;&gt;mbin = bytes(map(int, config.multicast_group.split(&amp;quot;.&amp;quot;))) + bytes(4)
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+sock.bind((config.bind_to_ip, config.multicast_port))
+sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mbin)
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h3 id=&quot;start-the-http-server&quot;&gt;Start the HTTP server&lt;&#x2F;h3&gt;
+&lt;p&gt;Then we start the HTTP server that Prometheus will talk to&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;python&quot;&gt;start_http_server(config.server_port)
+print(f&amp;quot;HTTP Server Started on tcp&#x2F;{config.server_port}, listening for multicast on {config.multicast_group}:{config.multicast_port}&amp;quot;)
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h3 id=&quot;initialise-the-metrics&quot;&gt;Initialise the metrics&lt;&#x2F;h3&gt;
+&lt;p&gt;Then initialise the metrics to be scraped&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;python&quot;&gt;temp_gauge = Gauge(&amp;#39;temperature&amp;#39;, &amp;quot;Temperatures&amp;quot;, [&amp;#39;friendly_name&amp;#39;, &amp;#39;sensor_name&amp;#39;])
+temp_gauge_timestamp = Gauge(&amp;#39;temperature_last_seen_timestamp&amp;#39;, &amp;quot;Temperatures Last Seen Timestamp&amp;quot;, [&amp;#39;friendly_name&amp;#39;, &amp;#39;sensor_name&amp;#39;])
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h3 id=&quot;wait-for-packets&quot;&gt;Wait for packets&lt;&#x2F;h3&gt;
+&lt;p&gt;…before looping round handling the packets&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;python&quot;&gt;while True:
+    &amp;quot;&amp;quot;&amp;quot;grab the packet from the network&amp;quot;&amp;quot;&amp;quot;
+    data, address = sock.recvfrom(1024)
+
+    &amp;quot;&amp;quot;&amp;quot;get the current time and output the received packet for the log&#x2F;console&amp;quot;&amp;quot;&amp;quot;
+    current_time = time.strftime(&amp;quot;%Y-%m-%d %H:%M:%S&amp;quot;, time.localtime())
+    print(f&amp;quot;{current_time} {address}: {data.decode()}&amp;quot;)
+
+    &amp;quot;&amp;quot;&amp;quot;decode the packet and grab the sensor data from the json&amp;quot;&amp;quot;&amp;quot;
+    sensor = json.loads(data.decode())
+
+    &amp;quot;&amp;quot;&amp;quot;we are only interested if the packet type is temperature data&amp;quot;&amp;quot;&amp;quot;
+    if sensor[&amp;#39;type&amp;#39;] != &amp;#39;temperature&amp;#39;: continue
+
+    &amp;quot;&amp;quot;&amp;quot;work out some details, the sensor name, make it a friendly name, grab the temperature&amp;quot;&amp;quot;&amp;quot;
+    sensor_name = sensor[&amp;quot;name&amp;quot;]
+    stripped_name = &amp;quot;&amp;quot;.join(sensor_name.split())
+    friendly_name = &amp;quot; &amp;quot;.join(re.sub(r&amp;quot;([A-Z])&amp;quot;, r&amp;quot; \1&amp;quot;, stripped_name).split())
+    sensor_temperature = sensor[&amp;quot;temperature&amp;quot;]
+
+    &amp;quot;&amp;quot;&amp;quot;...and finally update the metrics&amp;quot;&amp;quot;&amp;quot;
+    temp_gauge.labels(friendly_name=friendly_name, sensor_name=stripped_name).set(sensor_temperature)
+    temp_gauge_timestamp.labels(friendly_name=friendly_name, sensor_name=stripped_name).set(time.time())
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h3 id=&quot;friendlier-sensor-names&quot;&gt;Friendlier Sensor Names&lt;&#x2F;h3&gt;
+&lt;p&gt;Each temperature update includes the sensor name from the configuration file on the pico. I had ensured that all of the names were formed with a capital for each new word, so &lt;kbd&gt;Loft&lt;&#x2F;kbd&gt;, &lt;kbd&gt;LivingRoom&lt;&#x2F;kbd&gt;, &lt;kbd&gt;ColdWaterTank&lt;&#x2F;kbd&gt; etc.&lt;&#x2F;p&gt;
+&lt;p&gt;In the exporter, I convert these into “friendly names” that are included in the updates in a friendly_name label, so the above become Loft, “Living Room”, “Cold Water Tank”.&lt;&#x2F;p&gt;
+&lt;p&gt;You can see the line that acheives this in the highlighted line of code above.&lt;&#x2F;p&gt;
+&lt;h2 id=&quot;prometheus&quot;&gt;Prometheus&lt;&#x2F;h2&gt;
+&lt;p&gt;Configuring Prometheus is the usual addition of a job to scrape the target. I’m running Debian, so my config file is in &lt;code&gt;&#x2F;etc&#x2F;prometheus&#x2F;prometheus.yml&lt;&#x2F;code&gt; and I added the following:&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;yaml&quot;&gt;- job_name: &amp;#39;temperature&amp;#39;
+  static_configs:
+    - targets: [&amp;#39;192.0.2.100:8000&amp;#39;]
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h2 id=&quot;grafana&quot;&gt;Grafana&lt;&#x2F;h2&gt;
+&lt;p&gt;In Grafana I created a new dashboard, and a variable picker. This picker uses the &lt;code&gt;friendly_name&lt;&#x2F;code&gt; field introduced above:&lt;&#x2F;p&gt;
+&lt;figure&gt;
+&lt;img class=&quot;&quot;src=&quot;grafana-friendly-name-variable.jpg&quot;&#x2F;&gt;
+&lt;figcaption&gt;Screenshot from Grafana for friendly_name variable definition&lt;&#x2F;figcaption&gt;
+&lt;&#x2F;figure&gt;
+&lt;p&gt;The main graph then uses this, defaulting to “All”.&lt;&#x2F;p&gt;
+&lt;p&gt;In the following example you can see:&lt;&#x2F;p&gt;
+&lt;ul&gt;
+&lt;li&gt;when the heating comes on, whether it’s feeding the hot water, radiators or both&lt;&#x2F;li&gt;
+&lt;li&gt;the temperature in the loft, and the water in the cold water tank&lt;&#x2F;li&gt;
+&lt;&#x2F;ul&gt;
+&lt;figure&gt;
+&lt;img class=&quot;&quot;src=&quot;temperature-graph.jpg&quot;&#x2F;&gt;
+&lt;figcaption&gt;Screenshot from Grafana of temperature graphs&lt;&#x2F;figcaption&gt;
+&lt;&#x2F;figure&gt;
+&lt;h3 id=&quot;alerts&quot;&gt;Alerts&lt;&#x2F;h3&gt;
+&lt;p&gt;I created an alert in Grafana that will tell me if the water in the cold water tank gets to 3° celsius so I know if it’s approaching freezing (although its a reasonable volume so won’t freeze quickly)&lt;&#x2F;p&gt;
+&lt;p&gt;I also wanted to be alerted as to whether updates had stopped arriving for a sensor.&lt;&#x2F;p&gt;
+&lt;p&gt;I looked at a combination of &lt;code&gt;last_over_time&lt;&#x2F;code&gt; and &lt;code&gt;changes&lt;&#x2F;code&gt;, but, particularly with the cold water tank, the temperature could be very stable (and not change in value) for hours on end.&lt;&#x2F;p&gt;
+&lt;p&gt;So I decided to add a timestamp metric that is updated at the same time as the temperature. So, even if the temperature value doesn’t change, the timestamp, which is the unixtime value at the time of the update, will always change.&lt;&#x2F;p&gt;
+&lt;p&gt;That allowed me to create an alert for a sensor on each pico (bearing in mind that some picos have multiple sensors, I don’t want to be alerted multiple times for each pico)&lt;&#x2F;p&gt;
+&lt;pre&gt;&lt;code&gt;time() - last_over_time(
+    timestamp(
+        changes(temperature_last_seen_timestamp{sensor_name=&amp;quot;ColdWaterTank&amp;quot;}[1m]) &amp;gt; 0
+    )[1h:]
+)
+&lt;&#x2F;code&gt;&lt;&#x2F;pre&gt;
+&lt;h1 id=&quot;summary&quot;&gt;Summary&lt;&#x2F;h1&gt;
+&lt;p&gt;A nice thing about the design is that if you configure and plug in a new sensor:&lt;&#x2F;p&gt;
+&lt;ul&gt;
+&lt;li&gt;It’ll start multicasting temperature updates to the network.&lt;&#x2F;li&gt;
+&lt;li&gt;The prometheus exporter will pick the updates up automatically and include them for scraping.&lt;&#x2F;li&gt;
+&lt;li&gt;Prometheus will pick them up automatically the next time it scrapes.&lt;&#x2F;li&gt;
+&lt;li&gt;Finally, Grafana will see them automatically, and at least for the main graph on the dashboard, they’ll appear automatically.&lt;&#x2F;li&gt;
+&lt;&#x2F;ul&gt;
+&lt;h1 id=&quot;footnotes&quot;&gt;Footnotes&lt;&#x2F;h1&gt;
+&lt;section class=&quot;footnotes&quot;&gt;
+&lt;ol class=&quot;footnotes-list&quot;&gt;
+&lt;li id=&quot;fn-1&quot;&gt;
+&lt;p&gt;ok, this is actually a Raspberry Pi 5 running Raspbian, so it’s the ARM64 (aarch64) version of Bookworm at the time of writing &lt;a href=&quot;#fr-1-1&quot;&gt;↩&lt;&#x2F;a&gt;&lt;&#x2F;p&gt;
+&lt;&#x2F;li&gt;
+&lt;&#x2F;ol&gt;
+&lt;&#x2F;section&gt;
+</content>
+        
+    </entry>
+</feed>
