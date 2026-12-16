@@ -1,0 +1,21 @@
+{% extends "article.html" %}
+
+{% block custom %}
+<link type="text/css" rel="stylesheet" href="{{ get_url(path='recipe.css') | safe }}" />
+<script type="text/javascript" defer src="{{ get_url(path='wake-lock.js') | safe }}"></script>
+
+{#- Hidden until wake-lock.js confirms that the browser supports it -#}
+<div id="wake-lock" hidden>
+	<label for="wake-lock-toggle">
+		<input type="checkbox" class="switch" id="wake-lock-toggle" autocomplete="off" />
+		Keep the screen awake
+	</label>
+	<small id="wake-lock-status" role="status"></small>
+</div>
+
+{%- if page.updated %}
+<p>
+	<small>Last updated <time datetime="{{ page.updated | date(format='%Y-%m-%d') }}">{{ page.updated | date(format='%-d %B %Y') }}</time></small>
+</p>
+{%- endif %}
+{% endblock custom %}
